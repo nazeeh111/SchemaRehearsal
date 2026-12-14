@@ -28,7 +28,7 @@ def _method_details(sequence=False):
         '<p>Schema differences provide context. Passing integrity and foreign-key checks does not establish unchanged application behavior.</p>'
         f'{sequence_note}'
         '<p>Only declared scenarios were examined. A match is not a guarantee about other workloads, database versions, production concurrency or malicious input.</p>'
-        '<p>This report omits the database snapshot, SQL, bound parameters, source paths, raw result cells and raw SQLite error messages. Scenario, observation and schema names, shapes and hashes remain visible metadata. Retain original input files privately.</p>'
+        '<p>This report omits the database snapshot, SQL, bound parameters, source paths, raw result cells and raw SQLite error messages. Names, shapes and hashes remain visible. Optional explanations expose result positions, types and unmatched counts. Positions start at one and refer to query output. Recover the named query from your private suite and check its ordering before inferring a change to any individual row.</p>'
         '<p>No external assets or requests.</p></details>'
     )
 
@@ -44,7 +44,7 @@ def render_html(report):
     matched = sum(case["status"] == "matched" for case in report["scenarios"])
     stats = (
         f'<p class="result-summary"><strong class="{"different" if changed else ""}">{changed} changed</strong><span>{matched} matched</span>'
-        f'<span>{len(report["scenarios"])} scenarios recorded</span></p>'
+        f'<span>{len(report["scenarios"])} scenario{"s" if len(report["scenarios"]) != 1 else ""} recorded</span></p>'
         if report["scenarios"] else ''
     )
     checks = ''.join(
@@ -64,7 +64,7 @@ def render_html(report):
             ("suite_sha256", "Suite SHA-256"),
         ]
     )
-    content = f'''<header><div class="brand">Keepstep</div><h1>{_e(title)}</h1>{stats}<p class="lede">Only declared workloads were tested. “Same” compares values and types, not just row counts.</p></header>
+    content = f'''<header><div class="brand">Keepstep</div><h1>{_e(title)}</h1>{stats}<p class="lede">Only declared workloads were tested. A match requires the same result values and types.</p></header>
 {_fts5_notice(report)}{_diagnostic_html(report)}{_table_help()}{_scenario_sections(report)}
 <div class="support"><section><h2>Database checks</h2><ul>{checks}</ul></section><section><h2>Schema changes</h2><ul>{schema}</ul></section></div>
 <details class="evidence"><summary>Reproduction evidence</summary><dl>{hashes}</dl></details>{_method_details()}'''
@@ -78,26 +78,67 @@ def _shape(rows, columns):
     )
 
 
+def _comparison_row(label, detail, before, after, equal):
+    """Before and after are escaped text or the markup returned by _shape."""
+    state = "same" if equal else "different"
+    note = f"<small>{_e(detail)}</small>" if detail else ""
+    return (
+        f'<tr class="{state}-row"><th scope="row">{_e(label)}{note}</th>'
+        f'<td>{before}</td><td>{after}</td><td class="{state}">{state}</td></tr>'
+    )
+
+
+def _explanation(obs):
+    diff = obs["difference"]
+    kind = diff["kind"]
+    if kind == "columns":
+        return "The queries returned different numbers of columns."
+    if kind == "multiset":
+        return (
+            f'Unmatched rows · {diff["before_only"]} before, {diff["after_only"]} after. '
+            "Each duplicate counts."
+        )
+    if kind == "length":
+        side = "before" if obs["before_rows"] > obs["after_rows"] else "after"
+        return f'Row {diff["row"]} is the first extra row {side} migration.'
+    if kind == "order":
+        return f'Order first differs at row {diff["row"]}. Both results contain the same rows.'
+    location = f'Row {diff["row"]}, column {diff["column"]}'
+    before, after = diff["before_type"], diff["after_type"]
+    if before == after:
+        return f"{location} has different {before} values."
+    return f"{location} changed from {before} to {after}."
+
+
 def _scenario_sections(report):
     parts = []
     for case in report["scenarios"]:
         rows = []
         for step in case["steps"]:
-            state = "same" if step["equal"] else "different"
-            rows.append(
-                f'<tr class="{state}-row"><th scope="row">Step {_e(step["number"])}</th><td class="step-value">{_e(step["before"])}</td><td class="step-value">{_e(step["after"])}</td><td class="{state}">{state}</td></tr>'
-            )
+            rows.append(_comparison_row(
+                f'Step {step["number"]}', "", _e(step["before"]), _e(step["after"]), step["equal"]
+            ))
         if "commit" in case:
             commit = case["commit"]
-            state = "same" if commit["equal"] else "different"
-            rows.append(
-                f'<tr class="{state}-row"><th scope="row">Commit<small>Engine-controlled transaction</small></th><td class="step-value">{_e(commit["before"])}</td><td class="step-value">{_e(commit["after"])}</td><td class="{state}">{state}</td></tr>'
-            )
+            rows.append(_comparison_row(
+                "Commit", "Engine-controlled transaction",
+                _e(commit["before"]), _e(commit["after"]), commit["equal"],
+            ))
         for obs in case["observations"]:
-            state = "same" if obs["equal"] else "different"
-            rows.append(
-                f'<tr class="{state}-row"><th scope="row">{_e(obs["name"])}<small>{_e(obs["order"])} comparison</small></th><td>{_shape(obs["before_rows"], obs["before_columns"])}</td><td>{_shape(obs["after_rows"], obs["after_columns"])}</td><td class="{state}">{state}</td></tr>'
-            )
+            rows.append(_comparison_row(
+                obs["name"], f'{obs["order"]} comparison',
+                _shape(obs["before_rows"], obs["before_columns"]),
+                _shape(obs["after_rows"], obs["after_columns"]), obs["equal"],
+            ))
+            if "difference" in obs:
+                rows.append(
+                    f'<tr class="explanation"><td colspan="4">{_e(_explanation(obs))}</td></tr>'
+                )
+        for check in case.get("fts5_checks", []):
+            rows.append(_comparison_row(
+                check["table"], "FTS5 consistency",
+                _e(check["before"]), _e(check["after"]), check["equal"],
+            ))
         state_class = ' scenario-changed' if case['status'] == 'changed' else ''
         parts.append(
             f'<section class="scenario{state_class}"><div class="scenario-heading"><h2>{_e(case["name"])}</h2><span class="pill">{_e(case["status"])}</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="{_e(case["name"])} comparison" aria-describedby="table-help"><table><thead><tr><th scope="col">Witness</th><th scope="col">Before</th><th scope="col">After migration</th><th scope="col">Result</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>'
@@ -167,6 +208,8 @@ def _diagnostic_html(report):
         context = ""
         if "scenario" in report:
             context += f"<p>Scenario: {e(report['scenario'])}</p>"
+        if "table" in report:
+            context += f"<p>FTS5 table: {e(report['table'])}</p>"
         if "commit" in report:
             context += f"<p>Baseline commit: {e(report['commit']['before'])} · expected {e(report['commit']['expected'])}</p>"
             context += (
@@ -182,6 +225,13 @@ def _diagnostic_html(report):
 
 
 def _fts5_notice(report):
+    if report.get("check_fts5"):
+        names = ", ".join(_e(name) for name in report["check_fts5"])
+        return (
+            '<aside class="notice"><strong>FTS5 consistency requested</strong>'
+            f'<p>The following indexes are checked after each completed scenario. '
+            f'<span class="mono">{names}</span>. Search results still depend on the tokenizer and query.</p></aside>'
+        )
     if not report.get("fts5_enabled"):
         return ""
     return (
@@ -190,18 +240,18 @@ def _fts5_notice(report):
     )
 
 
-STYLE = """/* Hallmark-informed evidence sheet; retained Keepstep light report identity. */
-/* Critique: the actual before/after witness leads; method and privacy remain available in native disclosures. */
-:root{--paper:#fff;--ink:#171923;--muted:#424957;--line:#cdd2df;--accent:#4a36b7;--warning:#9b2737;--changed:#fff3e4;--notice:#f3f0ff;--rule:#e2e5ed;--diagnostic:#fff0f3;--body:system-ui,sans-serif;--mono:ui-monospace,monospace}
-*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--body)}main{max-width:1120px;margin:auto;padding:40px 32px}header{border-top:5px solid var(--ink);padding-top:20px;margin-bottom:28px}.brand{font-size:18px;font-weight:700}h1{font-size:clamp(32px,5vw,58px);line-height:1.08;letter-spacing:-.045em;max-width:900px;margin:24px 0 18px}.lede{max-width:760px;margin:16px 0 0}.result-summary{display:flex;gap:12px 28px;flex-wrap:wrap;margin:0;font-size:18px}.sequence-result{font-size:20px;margin:0;max-width:800px}.scenario{margin:22px 0 30px;border:1px solid var(--line);background:var(--paper)}.scenario-changed{border-left:5px solid var(--warning)}.scenario-heading{display:flex;justify-content:space-between;gap:16px;align-items:center;padding:18px 22px;border-bottom:1px solid var(--line)}h2{font-size:22px;margin:0;line-height:1.3}.pill{font-size:16px;font-weight:600}.table-help{display:none}.table-wrap{overflow-x:auto}.table-wrap:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}table{border-collapse:collapse;width:100%;min-width:620px;text-align:left}th,td{padding:16px 22px;border-bottom:1px solid var(--rule);font-size:16px;vertical-align:top}thead th{font-weight:650;font-size:16px;color:var(--ink)}tbody th{font-weight:600;width:37%}small{display:block;color:var(--muted);font-size:16px;font-weight:400;margin-top:3px}.row-count{display:block;font-size:22px;line-height:1.35;white-space:nowrap}.column-count{display:block;font-size:16px;color:var(--muted);white-space:nowrap}.same{color:var(--ink)}.different{color:var(--warning);font-weight:750}.different-row{background:var(--changed)}.step-value{overflow-wrap:anywhere}.support{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px;margin:38px 0}.support h2{padding-bottom:12px;border-bottom:1px solid var(--line)}ul{list-style:none;padding:0;margin:12px 0}li{padding:7px 0;overflow-wrap:anywhere}.support li span{display:block}.mono{font:16px/1.6 var(--mono);overflow-wrap:anywhere}details{border-top:1px solid var(--line);padding:20px 0}summary{cursor:pointer;font-size:18px;font-weight:650;scroll-margin-top:20px}details p{max-width:780px}dt{font-size:16px;font-weight:600;margin-top:16px}dd{margin:5px 0}.checkpoint-table{min-width:0}.checkpoint-table th{width:65%}a{color:var(--accent);text-underline-offset:4px}.checkpoint{padding:22px 0}.checkpoint>summary{font-size:22px}.checkpoint-checks{color:var(--muted)}.checkpoint-identity{margin-top:24px}h3{font-size:18px;margin-top:26px}footer{border-top:1px solid var(--line);margin-top:12px;padding-top:18px;font-size:16px}.diagnostic,.notice{padding:14px 20px;margin:24px 0;border-left:4px solid var(--warning);background:var(--diagnostic)}.diagnostic p,.notice p{margin:4px 0;max-width:780px}.notice{border-color:var(--accent);background:var(--notice)}
-@media(max-width:700px){main{padding:24px 16px}.support{grid-template-columns:minmax(0,1fr);gap:22px}.scenario-heading{align-items:flex-start;padding:16px}.table-help{display:block;margin:18px 0;font-size:16px}.result-summary{gap:8px 18px}.scenario-heading h2{font-size:21px}th,td{padding:14px 16px}.checkpoint>summary{font-size:21px}}
+STYLE = """:root{--paper:#fff;--ink:#171923;--muted:#424957;--line:#cdd2df;--accent:#4a36b7;--warning:#9b2737;--changed:#fff3e4;--notice:#f3f0ff;--rule:#e2e5ed;--diagnostic:#fff0f3;--body:system-ui,sans-serif;--mono:ui-monospace,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--body)}main{max-width:1120px;margin:auto;padding:40px 32px}header{border-top:5px solid var(--ink);padding-top:20px;margin-bottom:28px}.brand{font-size:18px;font-weight:700}h1{font-size:clamp(32px,5vw,58px);line-height:1.08;letter-spacing:-.045em;max-width:900px;margin:24px 0 18px}.lede{max-width:760px;margin:16px 0 0}.result-summary{display:flex;gap:12px 28px;flex-wrap:wrap;margin:0;font-size:18px}.sequence-result{font-size:20px;margin:0;max-width:800px}.scenario{margin:22px 0 30px;border:1px solid var(--line);background:var(--paper)}.scenario-changed{border-left:5px solid var(--warning)}.scenario-heading{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:center;padding:18px 22px;border-bottom:1px solid var(--line)}h2{font-size:22px;margin:0;line-height:1.3}.pill{font-size:16px;font-weight:600}.table-help{display:none}.table-wrap{overflow-x:auto}.table-wrap:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}table{border-collapse:collapse;width:100%;min-width:620px;text-align:left}th,td{padding:16px 22px;border-bottom:1px solid var(--rule);font-size:16px;vertical-align:top}thead th{font-weight:650;font-size:16px;color:var(--ink)}tbody th{font-weight:600;width:37%}small{display:block;color:var(--muted);font-size:16px;font-weight:400;margin-top:3px}.row-count{display:block;font-size:22px;line-height:1.35;white-space:nowrap}.column-count{display:block;font-size:16px;color:var(--muted);white-space:nowrap}.same{color:var(--ink)}.different{color:var(--warning);font-weight:750}.different-row{background:var(--changed)}th,td,h2,.diagnostic,.notice{overflow-wrap:anywhere}.support{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px;margin:38px 0}.support h2{padding-bottom:12px;border-bottom:1px solid var(--line)}ul{list-style:none;padding:0;margin:12px 0}li{padding:7px 0;overflow-wrap:anywhere}.support li span{display:block}.mono{font:16px/1.6 var(--mono);overflow-wrap:anywhere}details{border-top:1px solid var(--line);padding:20px 0}summary{cursor:pointer;font-size:18px;font-weight:650;scroll-margin-top:20px}details p{max-width:780px}dt{font-size:16px;font-weight:600;margin-top:16px}dd{margin:5px 0}.checkpoint-table{min-width:0}.checkpoint-table th{width:65%}a{color:var(--accent);text-underline-offset:4px}.checkpoint{padding:22px 0}.checkpoint>summary{font-size:22px}.checkpoint-checks{color:var(--muted)}.checkpoint-identity{margin-top:24px}h3{font-size:18px;margin-top:26px}footer{border-top:1px solid var(--line);margin-top:12px;padding-top:18px;font-size:16px}.diagnostic,.notice{padding:14px 20px;margin:24px 0;border-left:4px solid var(--warning);background:var(--diagnostic)}.diagnostic p,.notice p{margin:4px 0;max-width:780px}.notice{border-color:var(--accent);background:var(--notice)}
+.explanation td{padding:12px 22px;background:var(--changed);color:var(--ink);font-weight:550}
+.row-count,.column-count,.explanation{font-variant-numeric:tabular-nums}
+@media(max-width:700px){main{padding:24px 16px}.support{grid-template-columns:minmax(0,1fr);gap:22px}.scenario-heading{align-items:flex-start;padding:16px;gap:4px 16px}.result-summary{gap:8px 18px}.scenario-heading h2{font-size:21px}th,td{padding:14px 16px}.checkpoint>summary{font-size:21px}}
 @media screen and (max-width:700px){
 .checkpoint-body{scroll-margin-top:4rem}
-.table-help{display:none}
 .table-wrap table{min-width:0;table-layout:fixed}
 .table-wrap th,.table-wrap td{padding:10px 6px;overflow-wrap:anywhere;font-size:14px}
 .table-wrap thead th:first-child{width:32%}
 .table-wrap thead th:last-child{width:23%}
+.table-wrap .explanation td{padding:12px 8px;font-size:15px}
 .table-wrap .row-count{font-size:17px;white-space:normal}
 .table-wrap .column-count{font-size:13px;white-space:normal}
 }

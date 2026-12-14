@@ -3,8 +3,8 @@
 import argparse
 import json
 import os
-import tempfile
 import sys
+import tempfile
 from pathlib import Path
 
 from . import __version__
@@ -59,9 +59,18 @@ def main(argv=None):
     ]:
         check = sub.add_parser(command, help=help_text, description=help_text + " Inputs are read from local files; reports omit result cells and SQL. Exit 0 means declared observations match, 1 means a difference, 2 means refusal or execution error, and 3 means an invalid baseline.")
         check.add_argument(
+            "--explain",
+            action="store_true",
+            help="Include first mismatch positions, storage classes or unmatched duplicate counts. Result cells stay private.",
+        )
+        check.add_argument(
             "--allow-fts5",
             action="store_true",
             help="Allow only built-in FTS5 virtual tables.",
+        )
+        check.add_argument(
+            "--check-fts5", metavar="TABLE", action="append",
+            help="Check this exact FTS5 index after each scenario. Requires --allow-fts5. Repeat for up to 16 tables.",
         )
         for name, detail in (("database", "Source SQLite database; opened read-only and copied"),
                              ("suite", "Declared scenario suite JSON"),
@@ -152,22 +161,15 @@ def main(argv=None):
             return 0 if summary["status"] == "complete" else 2
         # Reserve output before database execution, including races with another invocation.
         args.output.mkdir(parents=False, exist_ok=False)
-        report = (
-            rehearse_sequence(
-                args.database,
-                migrations,
-                suite,
-                limits=limits,
-                allow_fts5=args.allow_fts5,
-            )
-            if sequence
-            else rehearse(
-                args.database,
-                migrations[0],
-                suite,
-                limits=limits,
-                allow_fts5=args.allow_fts5,
-            )
+        compare = rehearse_sequence if sequence else rehearse
+        report = compare(
+            args.database,
+            migrations if sequence else migrations[0],
+            suite,
+            limits=limits,
+            allow_fts5=args.allow_fts5,
+            explain=args.explain,
+            check_fts5=args.check_fts5 or (),
         )
         for name, text in [
             ("report.json", json.dumps(report, indent=2, ensure_ascii=False) + "\n"),

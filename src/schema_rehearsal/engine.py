@@ -7,10 +7,11 @@ import json
 import math
 import sqlite3
 import time
-from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
+
+from .comparison import baseline_issue, compare_scenario
 
 
 @dataclass(frozen=True)
@@ -436,6 +437,48 @@ def _fts5_tables(db, stack, limits, deadline, allow_fts5):
     return [name for name, _ in tables]
 
 
+def _identifier(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _index_status(db, name, admitted, deadline):
+    if name not in admitted:
+        return "missing"
+    # Only the main-schema names admitted by _fts5_tables (or created by the
+    # migration FTS5 guard) can be passed here. Keep the regular DML guard.
+    _deadline(deadline)
+    table = _identifier(name)
+    _guard(db, deadline, "step", allow_fts5=True)
+    try:
+        db.execute(f"INSERT INTO main.{table}({table},rank) VALUES('integrity-check',1)")
+    except sqlite3.Error as error:
+        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_CORRUPT_VTAB:
+            raise
+        status = "inconsistent"
+    else:
+        status = "ok"
+    finally:
+        _unguard(db)
+    _deadline(deadline)
+    return status
+
+
+def _verify_index_support(limits, deadline):
+    # A build accepting rank=1 must actually compare external content. Prove
+    # that using a tiny good index and a deliberately unindexed insert.
+    with ExitStack() as stack:
+        db = _connect(":memory:", stack, limits)
+        db.execute("CREATE TABLE docs(body)")
+        db.execute("CREATE VIRTUAL TABLE ft USING fts5(body, content=docs)")
+        healthy = _index_status(db, "ft", ("ft",), deadline)
+        db.execute("INSERT INTO docs VALUES ('unindexed')")
+        stale = _index_status(db, "ft", ("ft",), deadline)
+        _require(
+            (healthy, stale) == ("ok", "inconsistent"),
+            "SQLite could not distinguish a stale FTS5 external-content index.",
+        )
+
+
 def _initialize_fts5(db, names, deadline):
     # Connect admitted virtual tables before installing user SQL guards. Some
     # SQLite versions initialize schema metadata on first use. This fixed,
@@ -444,8 +487,7 @@ def _initialize_fts5(db, names, deadline):
     try:
         for name in names:
             _deadline(deadline)
-            identifier = '"' + name.replace('"', '""') + '"'
-            db.execute(f"SELECT * FROM main.{identifier} LIMIT 0").fetchall()
+            db.execute(f"SELECT * FROM main.{_identifier(name)} LIMIT 0").fetchall()
     finally:
         _unguard(db)
 
@@ -513,7 +555,7 @@ def _scenario(db, case, limits, deadline, allow_fts5=False):
 
 
 def _rehearse_many(database, migrations, suite, *, limits=None, allow_fts5=False,
-                    _observation_capture=None):
+                    explain=False, check_fts5=(), _observation_capture=None):
     """Return a value-free report. Only explicitly selected database files are read."""
     limits = limits or Limits()
     report = {
@@ -530,6 +572,20 @@ def _rehearse_many(database, migrations, suite, *, limits=None, allow_fts5=False
     stage = "input"
     try:
         _require(isinstance(allow_fts5, bool), "allow_fts5 must be a boolean.")
+        _require(isinstance(explain, bool), "explain must be a boolean.")
+        _require(
+            isinstance(check_fts5, (list, tuple)) and len(check_fts5) <= 16,
+            "check_fts5 must list at most 16 table names.",
+        )
+        for name in check_fts5:
+            _name(name)
+            _require(name.isprintable(), "FTS5 names must use printable characters.")
+        if check_fts5:
+            _require(allow_fts5, "FTS5 checks require --allow-fts5 or allow_fts5=True.")
+            _require(len(set(check_fts5)) == len(check_fts5), "FTS5 names must be unique.")
+            report["check_fts5"] = list(check_fts5)
+        if explain:
+            report["explain"] = True
         validate_suite(suite, limits)
         for migration in migrations:
             _require(
@@ -562,6 +618,9 @@ def _rehearse_many(database, migrations, suite, *, limits=None, allow_fts5=False
             json.dumps(suite, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         deadline = time.monotonic() + limits.seconds
+        if check_fts5:
+            stage = "fts5_support"
+            _verify_index_support(limits, deadline)
         with ExitStack() as stack:
             stage = "snapshot"
             source = sqlite3.connect(
@@ -652,109 +711,35 @@ def _rehearse_many(database, migrations, suite, *, limits=None, allow_fts5=False
                         _initialize_fts5(left, fts5_names, deadline)
                         _initialize_fts5(right, migrated_fts5_names, deadline)
                         stage = "baseline_scenario"
-                        baseline_outcomes, baseline_rows, baseline_commit = _scenario(
-                            left, case, limits, deadline, allow_fts5
-                        )
-                        expected = [
-                            step.get("expect_error", "ok") for step in case["steps"]
-                        ]
-                        expected_commit = case.get("expect_commit_error", "ok")
-                        transactional = case.get("transaction") == "commit"
-                        if baseline_outcomes != expected or (
-                            transactional and baseline_commit != expected_commit
-                        ):
-                            report.update(
-                                status="invalid_baseline",
-                                exit_code=3,
-                                stage=stage,
-                                diagnostic=(
-                                    "Baseline did not meet declared step or commit outcomes."
-                                    if transactional
-                                    else "Baseline did not meet declared step outcomes."
-                                ),
-                                scenario=case["name"],
-                            )
-                            if transactional:
-                                report["transaction"] = "commit"
-                                report["commit"] = {
-                                    "before": baseline_commit,
-                                    "expected": expected_commit,
-                                }
-                                report["steps"] = [
-                                    {
-                                        "number": i + 1,
-                                        "actual": actual,
-                                        "expected": wanted,
+                        baseline = _scenario(left, case, limits, deadline, allow_fts5)
+                        issue = baseline_issue(case, baseline)
+                        if not issue and check_fts5:
+                            stage = "baseline_fts5"
+                            for name in check_fts5:
+                                state = _index_status(left, name, fts5_names, deadline)
+                                if state != "ok":
+                                    issue = {
+                                        "scenario": case["name"], "table": name,
+                                        "diagnostic": f"Baseline FTS5 index is {state}.",
                                     }
-                                    for i, (actual, wanted) in enumerate(
-                                        zip(baseline_outcomes, expected)
-                                    )
-                                ]
+                                    break
+                        if issue:
+                            report.update(status="invalid_baseline", exit_code=3, stage=stage, **issue)
                             reports.append(report)
                             return reports
                         stage = "migrated_scenario"
-                        migrated_outcomes, migrated_rows, migrated_commit = _scenario(
-                            right, case, limits, deadline, allow_fts5
-                        )
-                        case_report = {
-                            "name": case["name"],
-                            "steps": [
-                                {
-                                    "number": i + 1,
-                                    "before": a,
-                                    "after": b,
-                                    "equal": a == b,
-                                }
-                                for i, (a, b) in enumerate(
-                                    zip(baseline_outcomes, migrated_outcomes)
-                                )
-                            ],
-                            "observations": [],
+                        candidate = _scenario(right, case, limits, deadline, allow_fts5)
+                        if check_fts5:
+                            stage = "migrated_fts5"
+                        indexes = {
+                            name: _index_status(right, name, migrated_fts5_names, deadline)
+                            for name in check_fts5
                         }
-                        if transactional:
-                            case_report["transaction"] = "commit"
-                            case_report["commit"] = {
-                                "before": baseline_commit,
-                                "after": migrated_commit,
-                                "equal": baseline_commit == migrated_commit,
-                            }
-                        for obs, (cols_a, a), (cols_b, b) in zip(
-                            case["observations"], baseline_rows, migrated_rows
-                        ):
-                            order = obs.get("order", "ordered")
-                            equal = cols_a == cols_b and (
-                                a == b
-                                if order == "ordered"
-                                else Counter(a) == Counter(b)
-                            )
-                            if (_observation_capture is not None
-                                    and case["name"] == _observation_capture["scenario"]
-                                    and obs["name"] == _observation_capture["observation"]):
-                                _observation_capture["pair"] = (
-                                    cols_a, tuple(a) if order == "ordered" else Counter(a),
-                                    cols_b, tuple(b) if order == "ordered" else Counter(b),
-                                )
-                            case_report["observations"].append(
-                                {
-                                    "name": obs["name"],
-                                    "order": order,
-                                    "equal": equal,
-                                    "before_rows": len(a),
-                                    "after_rows": len(b),
-                                    "before_columns": cols_a,
-                                    "after_columns": cols_b,
-                                }
-                            )
-                        case_report["status"] = (
-                            "matched"
-                            if all(
-                                x["equal"]
-                                for x in case_report["steps"]
-                                + case_report["observations"]
-                                + ([case_report["commit"]] if transactional else [])
-                            )
-                            else "changed"
+                        case_report = compare_scenario(
+                            case, baseline, candidate, explain=explain, indexes=indexes,
+                            capture=_observation_capture,
                         )
+                        _deadline(deadline)
                         changed |= case_report["status"] == "changed"
                         report["scenarios"].append(case_report)
                 report.update(
@@ -786,10 +771,17 @@ def rehearse(
     *,
     limits: Limits | None = None,
     allow_fts5: bool = False,
+    explain: bool = False,
+    check_fts5: tuple[str, ...] | list[str] = (),
 ):
-    """Compare one migration with a frozen, read-only source snapshot."""
+    """Compare with a frozen snapshot.
+
+    Set explain=True for value-free mismatch metadata. With allow_fts5=True,
+    check_fts5 names exact tables to check after each scenario on both copies.
+    """
     return _rehearse_many(
-        database, [migration], suite, limits=limits, allow_fts5=allow_fts5
+        database, [migration], suite, limits=limits, allow_fts5=allow_fts5,
+        explain=explain, check_fts5=check_fts5,
     )[0]
 
 
@@ -809,6 +801,8 @@ def rehearse_sequence(
     *,
     limits=None,
     allow_fts5: bool = False,
+    explain: bool = False,
+    check_fts5: tuple[str, ...] | list[str] = (),
 ):
     """Compare each committed checkpoint with the same original snapshot.
 
@@ -843,8 +837,12 @@ def rehearse_sequence(
         result.update(diagnostic=str(error), stage="input")
         return result
     reports = _rehearse_many(
-        database, migrations, suite, limits=limits, allow_fts5=allow_fts5
+        database, migrations, suite, limits=limits, allow_fts5=allow_fts5,
+        explain=explain, check_fts5=check_fts5,
     )
+    for option in ("explain", "check_fts5"):
+        if option in reports[0]:
+            result[option] = reports[0][option]
     result["sequence_sha256"] = hashlib.sha256(
         json.dumps(
             [hashlib.sha256(sql.encode()).hexdigest() for sql in migrations],

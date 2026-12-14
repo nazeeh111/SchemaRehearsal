@@ -8,7 +8,7 @@ In the worked table rebuild, **both parent IDs remain while three child rows dis
 
 [Follow the exact case](docs/presentation/README.md) · [Download its complete replay](https://raw.githubusercontent.com/nazeeh111/SchemaRehearsal/e24fa0f573d9635887d5c0259fb1c32476449f29/docs/presentation/worked-example.zip) · [Open the changed report](docs/presentation/records/old/report.html) · [Run this case without installing](docs/presentation/README.md#run-the-real-comparison)
 
-<img src="docs/presentation/old-report-desktop.png" alt="Actual current Keepstep report: child relationships change from 3 rows to 0 while the two control observations and SQLite checks pass." width="100%">
+<img src="docs/presentation/old-report-desktop.png" alt="Recorded Keepstep report: child relationships change from 3 rows to 0 while the two control observations and SQLite checks pass." width="100%">
 
 *Only the declared workload is checked. The example replays retained generated SQL directly on an owned synthetic SQLite fixture, not a deployment or live application. [Original case, generator versions and reporter credit](examples/drizzle-table-rebuild/README.md). [Recorded search example](https://nazeeh111.github.io/SchemaRehearsal/) · [CI semantics](docs/continuous-integration.md).*
 
@@ -31,6 +31,31 @@ Open `search-demo/broken/report.html`. The wrapper verifies the expected broken,
 | Unchanged control | 1 → 1 | 0: declared behavior matched |
 
 The wrapper itself exits 0 when it reproduces those expected results, including the intentionally failing broken case. Choose a new output directory with an existing parent. This demonstrates the included workload, not your application; general integrity checks do not establish FTS5 index/content consistency.
+
+## Diagnose a changed result
+
+With the search demo above, try both diagnostics from this checkout. These
+options apply to `check` and `sequence`. The 0.4.0 release predates them.
+
+```sh
+PYTHONPATH=src python3 -m schema_rehearsal check \
+  --allow-fts5 --check-fts5 search --explain \
+  --database search-demo/fixture/articles.sqlite \
+  --migration search-demo/fixture/broken.sql \
+  --suite search-demo/fixture/suite.json --output search-diagnosis
+```
+
+Expect exit **1**. Open `search-diagnosis/report.html`. The edited article
+loses its search hit. The first scenario also shows `search` changing from
+`ok` to `inconsistent`. The [index check](docs/full-text-search.md#check-the-index-after-each-scenario)
+catches this stale entry even if your only query counts articles.
+
+For ordinary SQLite tables, `--explain` works on its own. When row counts
+stay the same, the report can still show **Row 2, column 2 changed from
+integer to text**. Ordered comparisons use one-based result positions.
+For a multiset, the report counts unmatched copies on each side, preserving
+duplicates. Values, SQL and parameters stay out of both reports. Positions,
+types and counts can still reveal information. [How to interpret each result](docs/design.md#value-free-explanations).
 
 <details>
 <summary>Audit and search example details</summary>
@@ -193,10 +218,10 @@ schema-rehearsal check --allow-fts5 \
 ```
 
 The [full-text search walkthrough](docs/full-text-search.md) includes repaired,
-tokenizer and checkpoint examples. SQLite's built-in full FTS5 consistency check
-already detects index/content mismatch. This extension adds existing rehearsal
-orchestration and declared search comparisons; general database checks are not
-an FTS5 consistency certification. Other virtual-table modules remain refused.
+tokenizer and checkpoint examples. Add `--check-fts5 search` to run SQLite’s
+own index consistency check on each settled copy. General database checks alone
+cannot establish that the index follows edits to its content. Other virtual-table
+modules remain refused.
 
 </details>
 
@@ -252,7 +277,9 @@ A table rebuild can preserve every row and pass database integrity checks while 
 
 Reports keep the engine version, input hashes, copied-snapshot hash, database checks, schema-object changes, scenario outcomes and result shapes. They omit SQL, parameters, raw result cells, database paths, snapshots and raw SQLite errors. **Scenario names, observation names, schema names and row counts remain visible metadata.** Do not put secrets in those names. Hashes are evidence of equality, not anonymization. Retain inputs privately to reproduce a result.
 
-A changed scalar observation can show one row before and after: its hidden cell changed, not its shape. To investigate, find the named observation in your private suite and reproduce its steps and query on your own disposable before/after copies. The report deliberately does not disclose those values.
+If a changed observation has the same shape on both sides, add
+[`--explain`](#diagnose-a-changed-result), find the named query in your
+private suite and inspect its ordered results on disposable copies.
 
 This tool tests declared behaviors, not all possible application behavior. It does not generate or apply production migrations, certify migration safety, measure production performance, or model concurrent application writers.
 

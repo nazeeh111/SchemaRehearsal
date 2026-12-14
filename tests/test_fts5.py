@@ -7,8 +7,10 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from schema_rehearsal.engine import Limits, rehearse, rehearse_sequence
+from schema_rehearsal.report import render_html
 
 
 def available():
@@ -158,6 +160,10 @@ INSERT INTO search(search) VALUES('rebuild');"""
         self.assertTrue(
             all(c["integrity_ok"] for c in report["database_checks"].values())
         )
+        checked = self.run_case(migration, suite, check_fts5=["search"], explain=True)
+        self.assertEqual(checked["exit_code"], 1)
+        self.assertTrue(checked["scenarios"][0]["fts5_checks"][0]["equal"])
+        self.assertFalse(checked["scenarios"][0]["observations"][0]["equal"])
 
     def test_default_refuses_source_and_virtual_creation(self):
         report = rehearse(self.database, "-- unchanged", self.suite)
@@ -324,3 +330,181 @@ INSERT INTO search(search) VALUES('rebuild');"""
             self.assertTrue(
                 json.loads((output / "report.json").read_text())["fts5_enabled"]
             )
+
+
+@unittest.skipUnless(available(), "Built-in SQLite FTS5 unavailable")
+class ConsistencyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.database = self.root / "copy.sqlite"
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(SCHEMA + "INSERT INTO articles VALUES (1, 'old text');")
+        self.before = self.database.read_bytes()
+        self.suite = {
+            "format": "schema-rehearsal/v1",
+            "scenarios": [
+                {
+                    "name": "Edit article",
+                    "steps": [
+                        {
+                            "sql": "UPDATE articles SET body=? WHERE id=1",
+                            "parameters": ["PRIVATE_INPUT"],
+                        }
+                    ],
+                    "observations": [
+                        {
+                            "name": "Rows retained",
+                            "sql": "SELECT count(*) FROM articles",
+                        }
+                    ],
+                }
+            ],
+        }
+
+    def run_checks(self, sql, tables=("search",)):
+        return rehearse(
+            self.database, sql, self.suite, allow_fts5=True, check_fts5=tables
+        )
+
+    def test_external_content_check_catches_silent_index_drift(self):
+        sql = "DROP TRIGGER articles_au;"
+        self.assertEqual(
+            rehearse(self.database, sql, self.suite, allow_fts5=True)["exit_code"], 0
+        )
+        report = self.run_checks(sql)
+        self.assertEqual(report["exit_code"], 1, report)
+        case = report["scenarios"][0]
+        self.assertTrue(case["observations"][0]["equal"])
+        self.assertEqual(
+            case["fts5_checks"],
+            [
+                {
+                    "table": "search",
+                    "before": "ok",
+                    "after": "inconsistent",
+                    "equal": False,
+                }
+            ],
+        )
+        self.assertNotIn("PRIVATE_INPUT", json.dumps(report))
+        self.assertEqual(self.database.read_bytes(), self.before)
+        result = rehearse_sequence(
+            self.database,
+            ["-- unchanged", sql, UPDATE_TRIGGER],
+            self.suite,
+            allow_fts5=True,
+            check_fts5=["search"],
+        )
+        self.assertEqual(
+            [step["status"] for step in result["checkpoints"]],
+            ["matched", "changed", "matched"],
+        )
+        self.assertEqual((result["exit_code"], result["final_status"]), (1, "matched"))
+
+    def test_missing_and_invalid_baseline_are_distinct(self):
+        self.suite["scenarios"][0]["steps"] = []
+        self.assertEqual(self.run_checks("-- unchanged", ["articles"])["exit_code"], 3)
+        removed = self.run_checks("DROP TABLE search")
+        self.assertEqual(removed["exit_code"], 1)
+        self.assertEqual(removed["scenarios"][0]["fts5_checks"][0]["after"], "missing")
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(
+                "DROP TRIGGER articles_au; UPDATE articles SET body='untracked';"
+            )
+        self.assertEqual(self.run_checks("-- unchanged")["exit_code"], 3)
+
+    def test_quoted_identifiers_refusal_and_non_corruption_errors(self):
+        quoted = 'another "index"'
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript(
+                'CREATE VIRTUAL TABLE "another ""index""" USING fts5(body);'
+            )
+        self.assertEqual(
+            self.run_checks("-- unchanged", [quoted, "search"])["exit_code"], 0
+        )
+        for invalid in ["search", ["search", "search"], [""]]:
+            self.assertEqual(self.run_checks("-- unchanged", invalid)["exit_code"], 2)
+        self.assertEqual(
+            rehearse(self.database, "-- unchanged", self.suite, check_fts5=["search"])[
+                "exit_code"
+            ],
+            2,
+        )
+        report = self.run_checks(
+            "DROP TABLE search; CREATE VIRTUAL TABLE search USING fts5(body, content='absent');"
+        )
+        self.assertEqual(report["exit_code"], 2, report)
+
+    def test_unavailable_rank_one_check_is_an_error(self):
+        with patch("schema_rehearsal.engine._index_status", return_value="ok"):
+            report = self.run_checks("-- unchanged")
+        self.assertEqual((report["exit_code"], report["stage"]), (2, "fts5_support"))
+        self.assertNotIn("PRIVATE_INPUT", json.dumps(report))
+
+    def test_after_commit_and_after_rollback(self):
+        case = self.suite["scenarios"][0]
+        case["transaction"] = "commit"
+        report = self.run_checks("DROP TRIGGER articles_au")
+        self.assertEqual(report["exit_code"], 1)
+        self.assertTrue(report["scenarios"][0]["commit"]["equal"])
+        # Rejected deferred commit rolls back the edit before the index check.
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                CREATE TABLE child(ref INTEGER REFERENCES articles(id)
+                    DEFERRABLE INITIALLY DEFERRED);
+            """)
+        case["steps"].append({"sql": "INSERT INTO child VALUES (100)"})
+        case["expect_commit_error"] = "SQLITE_CONSTRAINT_FOREIGNKEY"
+        report = self.run_checks("DROP TRIGGER articles_au")
+        self.assertEqual(report["exit_code"], 0, report)
+        self.assertTrue(report["scenarios"][0]["fts5_checks"][0]["equal"])
+
+    def test_table_names_and_cli_reports(self):
+        for bad in (["x"] * 17, ["a\x00b"], [3], ["\ud800"]):
+            self.assertEqual(self.run_checks("-- unchanged", bad)["exit_code"], 2)
+        issue = self.run_checks("-- unchanged", ["<not here>"])
+        self.assertEqual(issue["exit_code"], 3)
+        self.assertIn("&lt;not here&gt;", render_html(issue))
+        self.assertNotIn("<not here>", render_html(issue))
+        suite, migration = self.root / "suite.json", self.root / "broken.sql"
+        suite.write_text(json.dumps(self.suite))
+        migration.write_text("DROP TRIGGER articles_au")
+        for command in ("check", "sequence"):
+            output = self.root / command
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "schema_rehearsal",
+                    command,
+                    "--allow-fts5",
+                    "--check-fts5",
+                    "search",
+                    "--explain",
+                    "--database",
+                    str(self.database),
+                    "--migration",
+                    str(migration),
+                    "--suite",
+                    str(suite),
+                    "--output",
+                    str(output),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads((output / "report.json").read_text())
+            self.assertEqual(report["check_fts5"], ["search"])
+            self.assertTrue(report["explain"])
+            html = (output / "report.html").read_text()
+            self.assertIn("FTS5 consistency", html)
+            self.assertIn("inconsistent", html)
+            for marker in ("PRIVATE_INPUT", "DROP TRIGGER", str(self.database)):
+                self.assertNotIn(
+                    marker, result.stdout + result.stderr + html + json.dumps(report)
+                )
+        self.assertEqual(self.database.read_bytes(), self.before)

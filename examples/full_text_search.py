@@ -30,7 +30,7 @@ def main():
     source = fixture / "articles.sqlite"
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
 
-    def check(name, migration, suite="suite.json", *, opt_in=True, expected):
+    def check(name, migration, suite="suite.json", *, opt_in=True, expected, options=()):
         args = [
             "check",
             "--database",
@@ -44,7 +44,7 @@ def main():
         ]
         if opt_in:
             args.append("--allow-fts5")
-        cli(*args, expected=expected)
+        cli(*args, *options, expected=expected)
         return json.loads((root / name / "report.json").read_text())
 
     default = check("default-refusal", "unchanged.sql", opt_in=False, expected=2)
@@ -53,9 +53,24 @@ def main():
     tokenizer = check(
         "tokenizer", "tokenizer-change.sql", "tokenizer-suite.json", expected=1
     )
+    # One count-only observation misses a stale external-content index.
+    counts = json.loads((fixture / "suite.json").read_text())
+    counts["scenarios"] = counts["scenarios"][:1]
+    counts["scenarios"][0]["observations"] = [
+        {"name": "Article count", "sql": "SELECT count(*) FROM articles"}
+    ]
+    (fixture / "counts.json").write_text(json.dumps(counts), encoding="utf-8")
+    count_only = check("count-only", "broken.sql", "counts.json", expected=0)
+    indexed = check(
+        "check-index", "broken.sql", "counts.json",
+        options=("--check-fts5", "search", "--explain"), expected=1,
+    )
+    case = indexed["scenarios"][0]
+    assert case["observations"][0]["equal"]
+    assert case["fts5_checks"][0]["after"] == "inconsistent"
     cli(
         "sequence",
-        "--allow-fts5",
+        "--allow-fts5", "--check-fts5", "search", "--explain",
         "--database",
         source,
         "--suite",
@@ -88,7 +103,7 @@ def main():
     ]
     assert sequence["first_changed"] == 2 and sequence["final_status"] == "matched"
     assert hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
-    for report in (broken, repaired, tokenizer, sequence):
+    for report in (broken, repaired, tokenizer, sequence, count_only, indexed):
         encoded = json.dumps(report)
         for private in (
             "harbor",
@@ -105,6 +120,8 @@ def main():
         "broken_exit": 1,
         "repaired_exit": 0,
         "tokenizer_exit": 1,
+        "count_only_exit": count_only["exit_code"],
+        "count_plus_index_exit": indexed["exit_code"],
         "sequence_exit": 1,
         "checkpoint_statuses": [c["status"] for c in sequence["checkpoints"]],
         "first_changed": 2,

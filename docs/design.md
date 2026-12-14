@@ -47,3 +47,37 @@ unsupported. Scenario schema/transaction changes and observation writes stay
 blocked. See the [search walkthrough](full-text-search.md) for the runnable
 synthetic workflow and the distinction between general database integrity, full
 FTS5 index consistency and declared search semantics.
+
+## Value-free explanations
+
+Set `explain=True` on `rehearse` or `rehearse_sequence`, or pass
+`--explain`. Each unequal observation gets a compact `difference` object.
+The engine computes it from the same typed results it compared. There is no
+second query and no serialized per-cell digest. Without the option, reports
+retain their original JSON fields.
+
+| `kind` | What the report tells you |
+| --- | --- |
+| `columns` | The query width changed, even if neither query returned rows. |
+| `order` | The same typed rows occur with the same multiplicities in a different order. `row` locates the first differing position. |
+| `cell` | The first unequal ordered position, with one-based `row`, `column`, `before_type` and `after_type`. The types may match while values differ. |
+| `length` | One ordered result is a strict prefix of the other. `row` is the first extra position. |
+| `multiset` | After cancelling exact typed matches, `before_only` and `after_only` count remaining copies on each side. |
+
+Column count takes precedence over row comparison. Ordered results need
+[a deterministic tie-breaker](https://sqlite.org/lang_select.html#orderby).
+An inserted row can shift later positions. A reported position alone cannot
+identify the database record responsible. Types refer to SQLite
+[storage classes](https://sqlite.org/datatype3.html) in the result.
+The duplicate counts have the same motivation as
+[`EXCEPT ALL`](https://www.postgresql.org/docs/current/queries-union.html)
+and use the same private counters as the comparison. Keepstep never runs a
+database-wide [sqldiff](https://sqlite.org/sqldiff.html) or exports the
+underlying data. The extra metadata may still be sensitive.
+
+The named FTS5 option uses SQLite’s
+[rank-one consistency command](https://www.sqlite.org/fts5.html#the_integrity_check_command).
+Only `SQLITE_CORRUPT_VTAB` from that command becomes `inconsistent`.
+A table absent from the exact set of admitted names is `missing`.
+Keep queries and index checks together to cover both application semantics
+and index maintenance.
