@@ -96,12 +96,39 @@ whether future writes maintain the index. A consistent index also does not
 specify whether your application's query should still find the same articles
 after changing tokenization.
 
-Keepstep does not automatically run this FTS5 command. Its reported
-`integrity_ok` and `foreign_keys_ok` fields refer to the general database checks,
-not index-to-content consistency. Include application search observations in
-your suite and use the built-in full check separately when that is your goal.
-An unexpected SQLite execution error is reported as an error, with raw details
-omitted; it is not silently treated as an empty search result.
+## Check the index after each scenario
+
+From a current source install, name an index explicitly with
+`--allow-fts5 --check-fts5 search`. The `check` and `sequence` commands
+accept up to 16 distinct table names, matched exactly against admitted FTS5
+tables in the main schema. In Python, use
+`allow_fts5=True, check_fts5=["search"]`. Without the extra option,
+`integrity_ok` and `foreign_keys_ok` retain their general meanings.
+
+On a separate, synthetic in-memory database, Keepstep first tests that the
+SQLite build distinguishes a healthy index from an unindexed insert. It then
+checks the named indexes after each scenario’s writes, commit or rollback and
+observations, on the two disposable copies. Each check can scan a full index.
+It uses the same cooperative deadline as the rest of the rehearsal.
+
+| Result | Decision |
+| --- | --- |
+| Missing or inconsistent baseline index | Invalid baseline, exit 3 |
+| Healthy baseline and missing or inconsistent migrated index | Changed, exit 1 |
+| Unsupported check or unexpected SQLite error while checking an index | Error, exit 2 |
+| Both indexes consistent | Other observations and outcomes still decide the result |
+
+An earlier SQL error, such as a query against a dropped table, still stops
+the scenario before this check. If an index has no content table, SQLite
+checks its internal consistency. A consistent index can have changed query
+semantics. Retain a representative `MATCH` observation.
+
+Run the installed [search example](../examples/full_text_search.py) and
+compare `count-only/report.html` with `check-index/report.html`. Both
+use the same edit and count query. Only the latter requests the index check.
+The first report matches. In the second, the count still matches while the
+`fts5_checks` entry for `search` changes from `ok` to `inconsistent`.
+The scenario’s index names and status appear in both HTML and JSON.
 
 Migration tests and SQL assertions are established techniques. A small disposable
 SQL test may be simpler for a single query. This extension lets an existing
