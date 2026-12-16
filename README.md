@@ -1,5 +1,7 @@
 # Keepstep
 
+*Repository: SchemaRehearsal. Package and CLI: `schema-rehearsal`.*
+
 **A migration can pass SQLite checks and still erase the rows your app needs.** Keepstep runs the same declared workload on independent before/after copies and reports changed values, types and outcomes. It never applies the migration to the selected source database.
 
 In the worked table rebuild, **both parent IDs remain while three child rows disappear**. Integrity and foreign-key checks still pass. Keepstep's exact relationship observation catches the loss; corrected and unchanged controls retain the children.
@@ -11,6 +13,25 @@ In the worked table rebuild, **both parent IDs remain while three child rows dis
 <img src="docs/presentation/old-report-desktop.png" alt="Recorded Keepstep report: child relationships change from 3 rows to 0 while the two control observations and SQLite checks pass." width="100%">
 
 *Only the declared workload is checked. The example replays retained generated SQL directly on an owned synthetic SQLite fixture, not a deployment or live application. [Original case, generator versions and reporter credit](examples/drizzle-table-rebuild/README.md). [Recorded search example](https://nazeeh111.github.io/SchemaRehearsal/) · [CI semantics](docs/continuous-integration.md).*
+
+
+**See it in three commands (Python 3.11+, Git, SQLite with FTS5; no install):**
+
+```sh
+git clone https://github.com/nazeeh111/SchemaRehearsal.git
+cd SchemaRehearsal
+python3 examples/quickstart.py --fts5 search-demo
+```
+
+The wrapper runs a broken migration, a repaired one and an unchanged control on copies of a synthetic articles database. Expected lines:
+
+```text
+broken    exit 1  search hits 1 -> 0
+repaired  exit 0  search hits 1 -> 1
+unchanged exit 0  search hits 1 -> 1
+```
+
+The broken migration loses the updated article's search hit. Open `search-demo/broken/report.html` to see the report.
 
 ## Try it without installing
 
