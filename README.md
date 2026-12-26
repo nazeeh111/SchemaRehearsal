@@ -35,6 +35,8 @@ Source database and case input bytes unchanged.
 
 The old migration keeps both parent IDs while three child rows disappear. Open `child-loss-demo/old/report.html` to see the report. The declared workload is in [`examples/drizzle-table-rebuild/suite.json`](examples/drizzle-table-rebuild/suite.json). [Run the real comparison](docs/presentation/README.md#run-the-real-comparison).
 
+Built by [Nazeeh Abdul-Hadi](https://nazeeh111.github.io/).
+
 **FTS5 search example (Python 3.11+, Git, SQLite with FTS5; no install):**
 
 ```sh
