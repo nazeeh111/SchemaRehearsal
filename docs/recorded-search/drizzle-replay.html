@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Replay the verified drizzle-kit 0.31.11 table rebuild: child rows 3 to 0, Keepstep exit 1, while integrity and foreign-key checks still pass.">
+  <title>Keepstep · Drizzle table-rebuild replay</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #171923;
+      --muted: #424957;
+      --line: #cdd2df;
+      --accent: #4a36b7;
+      --warning: #9b2737;
+      --changed: #fff3e4;
+      --notice: #f3f0ff;
+      --ok: #0f5c3a;
+      --paper: #fff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { overflow-x: clip; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 system-ui, sans-serif; }
+    main { max-width: 1080px; margin: auto; padding: 40px 28px; }
+    header { border-top: 5px solid var(--ink); padding-top: 20px; }
+    .brand { font-size: 18px; font-weight: 700; }
+    .label, .note { color: var(--muted); }
+    h1 { max-width: 820px; margin: 20px 0; font-size: clamp(32px, 5vw, 52px); line-height: 1.12; letter-spacing: -.035em; }
+    h2 { margin-top: 40px; font-size: 24px; }
+    h3 { margin: 0 0 10px; font-size: 18px; }
+    p { max-width: 820px; }
+    a { color: var(--accent); text-underline-offset: 4px; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+    code, pre, .mono { font-family: var(--mono); }
+    code { font-size: .9em; }
+    pre { margin: 0; padding: 18px; background: var(--notice); overflow-x: auto; line-height: 1.55; font-size: 14px; }
+    .cli { background: #171923; color: #f4f1ff; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 8px; }
+    button {
+      appearance: none; border: 1px solid var(--line); background: #fff; color: var(--ink);
+      font: 650 15px/1.3 system-ui, sans-serif; padding: 10px 14px; cursor: pointer;
+    }
+    button[aria-pressed="true"], button.step-current { border-color: var(--accent); background: var(--notice); color: var(--accent); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .cases button { min-width: 9.5rem; text-align: left; }
+    .cases small { display: block; font-weight: 400; color: var(--muted); margin-top: 4px; }
+    .cases button[aria-pressed="true"] small { color: var(--accent); }
+    .steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .steps button { width: 100%; text-align: left; min-height: 4.6rem; }
+    .steps .n { display: block; font-size: 12px; color: var(--muted); font-weight: 700; letter-spacing: .04em; }
+    .navrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 0; }
+    .status {
+      margin: 22px 0 0; padding: 16px 18px; border-left: 4px solid var(--accent); background: var(--notice);
+    }
+    .status.loss { border-color: var(--warning); background: var(--changed); }
+    .status p { margin: 0; max-width: none; }
+    .tables { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+    .card { border: 1px solid var(--line); padding: 14px 16px 8px; }
+    .card.lost { border-color: var(--warning); background: var(--changed); }
+    .card h3 { font-family: var(--mono); font-size: 15px; }
+    .count { font-size: 28px; font-weight: 750; letter-spacing: -.03em; }
+    .card.lost .count { color: var(--warning); }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0 10px; font-size: 14px; }
+    th, td { text-align: left; padding: 6px 0; border-bottom: 1px solid var(--line); font-family: var(--mono); }
+    .empty { color: var(--warning); font-weight: 650; padding: 10px 0 14px; }
+    .checks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+    .check { border: 1px solid var(--line); padding: 14px 16px; }
+    .check strong { display: block; font-size: 20px; }
+    .check.fail strong { color: var(--warning); }
+    .check.pass strong { color: var(--ok); }
+    .sqlgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .sqlpane { border: 1px solid var(--line); }
+    .sqlpane h3 { padding: 12px 16px 0; }
+    .sqlpane pre { background: #f7f6fb; }
+    .hl-on { background: #ffe1e6; }
+    .hl-off { background: #dcefe4; }
+    .hl-drop { background: #ffe8c8; }
+    .copywrap { position: relative; }
+    .copywrap button { position: absolute; top: 10px; right: 10px; }
+    .copywrap pre { padding-right: 92px; }
+    footer { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+    footer p { max-width: 900px; }
+    noscript { display: block; margin: 20px 0; padding: 14px 16px; background: var(--changed); }
+    @media (max-width: 860px) {
+      .steps, .tables, .checks, .sqlgrid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      main { padding: 24px 18px; }
+      body { font-size: 16px; }
+      .copywrap button { position: static; margin: 0 0 8px; }
+      .copywrap pre { padding-right: 18px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">Keepstep</div>
+    <p class="label">Recorded synthetic example · drizzle-kit 0.31.11 · SQLite 3.50.4</p>
+    <h1>The rebuild finishes. Three child rows are gone.</h1>
+    <p>A generated Drizzle migration rebuilds two tables. After the first rebuild it turns <code>PRAGMA foreign_keys=ON</code> back on, then drops <code>parents</code>. With enforcement on, <code>ON DELETE CASCADE</code> removes all three child rows. Both parent IDs remain. SQLite integrity and foreign-key checks still pass. Keepstep's declared child observation returns exit 1.</p>
+    <p class="note">This page replays retained SQL from the included synthetic fixture. It does not run Drizzle, Cloudflare D1, or a live application.</p>
+  </header>
+
+  <noscript>
+    Recorded CLI results: old exit 1, child rows 3 -&gt; 0; fixed exit 0, child rows 3 -&gt; 3; unchanged exit 0, child rows 3 -&gt; 3. All three runs passed integrity and foreign-key checks. Source database and case input bytes unchanged.
+  </noscript>
+
+  <h2>Choose a verified case</h2>
+  <div class="toolbar cases" role="group" aria-label="Verified migration cases">
+    <button type="button" data-case="old" aria-pressed="true">old<small>drizzle-kit 0.31.11 / drizzle-orm 0.45.4</small></button>
+    <button type="button" data-case="fixed" aria-pressed="false">fixed<small>drizzle-kit 1.0.0-rc.5 / drizzle-orm 1.0.0-rc.5</small></button>
+    <button type="button" data-case="unchanged" aria-pressed="false">unchanged<small>no-change control</small></button>
+  </div>
+
+  <h2>Step through the SQL timeline</h2>
+  <div class="steps" role="group" aria-label="SQL execution timeline">
+    <button type="button" data-step="0" class="step-current"><span class="n">1</span>Initial DB</button>
+    <button type="button" data-step="1"><span class="n">2</span>Rebuild a_first</button>
+    <button type="button" data-step="2"><span class="n">3</span>PRAGMA foreign_keys=ON</button>
+    <button type="button" data-step="3"><span class="n">4</span>DROP TABLE parents</button>
+    <button type="button" data-step="4"><span class="n">5</span>Post-migration checks &amp; Keepstep verdict</button>
+  </div>
+  <div class="navrow">
+    <button type="button" id="prev">Previous step</button>
+    <button type="button" id="next">Next step</button>
+    <span class="note" id="step-label">Step 1 of 5</span>
+  </div>
+
+  <div class="status" id="status" role="status" aria-live="polite">
+    <p id="status-text"></p>
+  </div>
+
+  <div class="tables" aria-label="Synthetic table state">
+    <section class="card" id="card-parents">
+      <h3>parents</h3>
+      <div class="count" id="count-parents">2 rows</div>
+      <table>
+        <thead><tr><th>id</th></tr></thead>
+        <tbody id="rows-parents"></tbody>
+      </table>
+    </section>
+    <section class="card" id="card-children">
+      <h3>children</h3>
+      <div class="count" id="count-children">3 rows</div>
+      <table>
+        <thead><tr><th>id</th><th>parent_id</th></tr></thead>
+        <tbody id="rows-children"></tbody>
+      </table>
+      <p class="empty" id="children-empty" hidden>0 rows after ON DELETE CASCADE</p>
+    </section>
+    <section class="card" id="card-afirst">
+      <h3>a_first</h3>
+      <div class="count" id="count-afirst">1 row</div>
+      <table>
+        <thead><tr><th>id</th></tr></thead>
+        <tbody id="rows-afirst"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <div class="checks" aria-label="Checks and Keepstep verdict">
+    <div class="check" id="check-integrity"><span class="note">PRAGMA integrity_check</span><strong id="integrity-value">pending</strong></div>
+    <div class="check" id="check-fk"><span class="note">PRAGMA foreign_key_check</span><strong id="fk-value">pending</strong></div>
+    <div class="check" id="check-keepstep"><span class="note">Keepstep verdict</span><strong id="keepstep-value">pending</strong></div>
+  </div>
+  <p class="note" id="pragma-fk">PRAGMA foreign_keys = ON</p>
+
+  <h2>SQL for this step</h2>
+  <pre><code id="step-sql"></code></pre>
+
+  <h2>old.sql and fixed.sql</h2>
+  <p>The old file re-enables <code>PRAGMA foreign_keys=ON;</code> after rebuilding <code>a_first</code>, then runs <code>DROP TABLE parents;</code> with foreign-key enforcement ON. The fixed file adds <code>PRAGMA foreign_keys=OFF;</code> before rebuilding <code>parents</code> and <code>PRAGMA foreign_keys=ON;</code> afterward.</p>
+  <div class="sqlgrid">
+    <section class="sqlpane">
+      <h3>examples/drizzle-table-rebuild/old.sql</h3>
+      <pre><code id="sql-old"></code></pre>
+    </section>
+    <section class="sqlpane">
+      <h3>examples/drizzle-table-rebuild/fixed.sql</h3>
+      <pre><code id="sql-fixed"></code></pre>
+    </section>
+  </div>
+  <p class="note">unchanged.sql is the no-change control: <code>-- Control: no migration.</code></p>
+
+  <h2>Recorded CLI output</h2>
+  <pre class="cli"><code>old       exit 1  child rows 3 -&gt; 0
+fixed     exit 0  child rows 3 -&gt; 3
+unchanged exit 0  child rows 3 -&gt; 3
+All three runs passed integrity and foreign-key checks.
+Source database and case input bytes unchanged.</code></pre>
+
+  <h2>Reproduce locally</h2>
+  <p>Use Python 3.11+ and Git. The wrapper creates synthetic data in a new directory and checks the old, fixed and unchanged results. No package installation is needed.</p>
+  <div class="copywrap">
+    <button type="button" id="copy">Copy</button>
+    <pre><code id="repro">git clone https://github.com/nazeeh111/SchemaRehearsal.git
+cd SchemaRehearsal
+python3 examples/drizzle-table-rebuild/run.py child-loss-demo</code></pre>
+  </div>
+  <p class="note" id="copy-status" aria-live="polite"></p>
+
+  <footer>
+    <p>Scope and provenance: this replay follows kholdrex's report <a href="https://github.com/drizzle-team/drizzle-orm/issues/6621">#6621</a>, closed as a duplicate of <a href="https://github.com/drizzle-team/drizzle-orm/issues/5469">#5469</a>. Recorded comparison: Keepstep 0.4.0 (<a href="https://github.com/nazeeh111/SchemaRehearsal/tree/ec5fb93152744216781e65da13a68850a05ba72e">ec5fb93152744216781e65da13a68850a05ba72e</a>), Python 3.14.7, SQLite 3.50.4, Node 24.14.0. MIT license. Synthetic fixture data only. The SQL is applied directly to disposable local SQLite databases, outside an outer transaction. This page does not establish that all migrations are safe and does not recommend upgrading to a release candidate.</p>
+    <p>Built by <a href="https://nazeeh111.github.io/">Nazeeh Abdul-Hadi</a>. <a href="index.html">Recorded search example</a> · <a href="https://github.com/nazeeh111/SchemaRehearsal">SchemaRehearsal on GitHub</a></p>
+  </footer>
+</main>
+<script>
+(function () {
+  var CASES = {
+    old: {
+      label: "old",
+      versions: "drizzle-kit 0.31.11 / drizzle-orm 0.45.4",
+      exit: 1,
+      childrenAfter: 0
+    },
+    fixed: {
+      label: "fixed",
+      versions: "drizzle-kit 1.0.0-rc.5 / drizzle-orm 1.0.0-rc.5",
+      exit: 0,
+      childrenAfter: 3
+    },
+    unchanged: {
+      label: "unchanged",
+      versions: "no-change control",
+      exit: 0,
+      childrenAfter: 3
+    }
+  };
+
+  var STEPS = [
+    "Initial DB",
+    "Rebuild a_first",
+    "PRAGMA foreign_keys=ON",
+    "DROP TABLE parents",
+    "Post-migration checks & Keepstep verdict"
+  ];
+
+  var SQL = {
+    old: [
+      "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_a_first` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_a_first`(\"id\", \"name\") SELECT \"id\", \"name\" FROM `a_first`;--> statement-breakpoint\nDROP TABLE `a_first`;--> statement-breakpoint\nALTER TABLE `__new_a_first` RENAME TO `a_first`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE TABLE `__new_parents` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_parents`(\"id\", \"name\") SELECT \"id\", \"name\" FROM `parents`;--> statement-breakpoint\nDROP TABLE `parents`;--> statement-breakpoint\nALTER TABLE `__new_parents` RENAME TO `parents`;",
+      "-- Fixture start: initial.sql and seed.sql already applied.\n-- parents: 2 rows. children: 3 rows. a_first: 1 row.\nPRAGMA foreign_keys=ON;",
+      "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_a_first` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_a_first`(\"id\", \"name\") SELECT \"id\", \"name\" FROM `a_first`;--> statement-breakpoint\nDROP TABLE `a_first`;--> statement-breakpoint\nALTER TABLE `__new_a_first` RENAME TO `a_first`;",
+      "PRAGMA foreign_keys=ON;",
+      "CREATE TABLE `__new_parents` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_parents`(\"id\", \"name\") SELECT \"id\", \"name\" FROM `parents`;--> statement-breakpoint\nDROP TABLE `parents`;--> statement-breakpoint\nALTER TABLE `__new_parents` RENAME TO `parents`;",
+      "PRAGMA integrity_check;\nPRAGMA foreign_key_check;\n-- Keepstep compares SELECT id,parent_id FROM children ORDER BY id"
+    ],
+    fixed: [
+      "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_a_first` (\n\t`id` integer PRIMARY KEY,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_a_first`(`id`, `name`) SELECT `id`, `name` FROM `a_first`;--> statement-breakpoint\nDROP TABLE `a_first`;--> statement-breakpoint\nALTER TABLE `__new_a_first` RENAME TO `a_first`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nPRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_parents` (\n\t`id` integer PRIMARY KEY,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_parents`(`id`, `name`) SELECT `id`, `name` FROM `parents`;--> statement-breakpoint\nDROP TABLE `parents`;--> statement-breakpoint\nALTER TABLE `__new_parents` RENAME TO `parents`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;",
+      "-- Fixture start: initial.sql and seed.sql already applied.\n-- parents: 2 rows. children: 3 rows. a_first: 1 row.\nPRAGMA foreign_keys=ON;",
+      "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_a_first` (\n\t`id` integer PRIMARY KEY,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_a_first`(`id`, `name`) SELECT `id`, `name` FROM `a_first`;--> statement-breakpoint\nDROP TABLE `a_first`;--> statement-breakpoint\nALTER TABLE `__new_a_first` RENAME TO `a_first`;",
+      "PRAGMA foreign_keys=ON;",
+      "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_parents` (\n\t`id` integer PRIMARY KEY,\n\t`name` text DEFAULT 'b'\n);\n--> statement-breakpoint\nINSERT INTO `__new_parents`(`id`, `name`) SELECT `id`, `name` FROM `parents`;--> statement-breakpoint\nDROP TABLE `parents`;--> statement-breakpoint\nALTER TABLE `__new_parents` RENAME TO `parents`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;",
+      "PRAGMA integrity_check;\nPRAGMA foreign_key_check;\n-- Keepstep compares SELECT id,parent_id FROM children ORDER BY id"
+    ],
+    unchanged: [
+      "-- Control: no migration.",
+      "-- Fixture start: initial.sql and seed.sql already applied.\n-- parents: 2 rows. children: 3 rows. a_first: 1 row.\nPRAGMA foreign_keys=ON;",
+      "-- Control: no migration. a_first is left unchanged.",
+      "-- Control: no migration. foreign_keys stays ON.",
+      "-- Control: no migration. parents is not dropped.",
+      "PRAGMA integrity_check;\nPRAGMA foreign_key_check;\n-- Keepstep compares SELECT id,parent_id FROM children ORDER BY id"
+    ]
+  };
+
+  var PARENTS = [{ id: 1 }, { id: 2 }];
+  var CHILDREN = [{ id: 1, parent_id: 1 }, { id: 2, parent_id: 1 }, { id: 3, parent_id: 2 }];
+  var AFIRST = [{ id: 1 }];
+
+  var state = { caseName: "old", step: 0 };
+
+  function childCount() {
+    if (state.caseName === "old" && state.step >= 3) return 0;
+    return 3;
+  }
+
+  function fkOn() {
+    if (state.caseName === "unchanged") return true;
+    if (state.step === 0) return true;
+    if (state.step === 1) return false;
+    if (state.step === 2) return true;
+    if (state.caseName === "old") return true;
+    if (state.step === 3) return true;
+    return true;
+  }
+
+  function fillRows(tbody, rows, cols) {
+    tbody.textContent = "";
+    rows.forEach(function (row) {
+      var tr = document.createElement("tr");
+      cols.forEach(function (col) {
+        var td = document.createElement("td");
+        td.textContent = String(row[col]);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  }
+
+  function highlightSql(text) {
+    return text.split("\n").map(function (line) {
+      var cls = "";
+      if (line.indexOf("PRAGMA foreign_keys=ON") !== -1) cls = "hl-on";
+      else if (line.indexOf("PRAGMA foreign_keys=OFF") !== -1) cls = "hl-off";
+      else if (line.indexOf("DROP TABLE `parents`") !== -1) cls = "hl-drop";
+      var escaped = line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return cls ? '<span class="' + cls + '">' + escaped + "</span>" : escaped;
+    }).join("\n");
+  }
+
+  function render() {
+    var info = CASES[state.caseName];
+    var kids = childCount();
+    var done = state.step === 4;
+    var lost = state.caseName === "old" && kids === 0;
+
+    document.querySelectorAll("[data-case]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-case") === state.caseName ? "true" : "false");
+    });
+    document.querySelectorAll("[data-step]").forEach(function (btn) {
+      var on = Number(btn.getAttribute("data-step")) === state.step;
+      btn.classList.toggle("step-current", on);
+      btn.setAttribute("aria-current", on ? "step" : "false");
+    });
+
+    document.getElementById("prev").disabled = state.step === 0;
+    document.getElementById("next").disabled = state.step === 4;
+    document.getElementById("step-label").textContent = "Step " + (state.step + 1) + " of 5: " + STEPS[state.step];
+
+    var status = document.getElementById("status");
+    var statusText = document.getElementById("status-text");
+    status.classList.toggle("loss", lost);
+    if (state.step === 0) {
+      statusText.textContent = info.label + " starts from the same synthetic database: 2 parent rows, 3 child rows, 1 unrelated a_first row. Foreign keys are ON.";
+    } else if (state.step === 1) {
+      statusText.textContent = state.caseName === "unchanged"
+        ? "unchanged runs no SQL. a_first, parents and children stay as they were."
+        : info.label + " rebuilds a_first with foreign keys OFF. Child rows remain 3.";
+    } else if (state.step === 2) {
+      statusText.textContent = state.caseName === "unchanged"
+        ? "unchanged never changes PRAGMA foreign_keys. Enforcement stays ON."
+        : info.label + " runs PRAGMA foreign_keys=ON after the a_first rebuild. Child rows are still 3.";
+    } else if (state.step === 3) {
+      if (state.caseName === "old") {
+        statusText.textContent = "old runs DROP TABLE parents while foreign keys are ON. ON DELETE CASCADE removes all 3 child rows. parents is renamed back, so both parent IDs remain.";
+      } else if (state.caseName === "fixed") {
+        statusText.textContent = "fixed runs PRAGMA foreign_keys=OFF before rebuilding parents, then DROP TABLE parents, then PRAGMA foreign_keys=ON. All 3 child rows remain.";
+      } else {
+        statusText.textContent = "unchanged does not drop parents. All 3 child rows remain.";
+      }
+    } else if (state.caseName === "old") {
+      statusText.textContent = "old: PRAGMA integrity_check returns ok and PRAGMA foreign_key_check returns 0 violations. Keepstep sees child rows 3 -> 0 and exits 1.";
+    } else {
+      statusText.textContent = info.label + ": PRAGMA integrity_check returns ok and PRAGMA foreign_key_check returns 0 violations. Keepstep sees child rows 3 -> 3 and exits 0.";
+    }
+
+    fillRows(document.getElementById("rows-parents"), PARENTS, ["id"]);
+    fillRows(document.getElementById("rows-afirst"), AFIRST, ["id"]);
+    document.getElementById("count-parents").textContent = "2 rows";
+    document.getElementById("count-afirst").textContent = "1 row";
+    document.getElementById("count-children").textContent = kids + (kids === 1 ? " row" : " rows");
+    document.getElementById("card-children").classList.toggle("lost", lost);
+    var empty = document.getElementById("children-empty");
+    var childTable = document.querySelector("#card-children table");
+    if (kids === 0) {
+      document.getElementById("rows-children").textContent = "";
+      childTable.hidden = true;
+      empty.hidden = false;
+    } else {
+      fillRows(document.getElementById("rows-children"), CHILDREN, ["id", "parent_id"]);
+      childTable.hidden = false;
+      empty.hidden = true;
+    }
+
+    document.getElementById("pragma-fk").textContent = "PRAGMA foreign_keys = " + (fkOn() ? "ON" : "OFF");
+
+    var integrity = document.getElementById("check-integrity");
+    var fk = document.getElementById("check-fk");
+    var keep = document.getElementById("check-keepstep");
+    integrity.className = "check";
+    fk.className = "check";
+    keep.className = "check";
+    if (!done) {
+      document.getElementById("integrity-value").textContent = "pending";
+      document.getElementById("fk-value").textContent = "pending";
+      document.getElementById("keepstep-value").textContent = "pending";
+    } else {
+      integrity.classList.add("pass");
+      fk.classList.add("pass");
+      keep.classList.add(info.exit === 1 ? "fail" : "pass");
+      document.getElementById("integrity-value").textContent = "ok";
+      document.getElementById("fk-value").textContent = "0 violations";
+      document.getElementById("keepstep-value").textContent = "exit " + info.exit + "  child rows 3 -> " + info.childrenAfter;
+    }
+
+    document.getElementById("step-sql").textContent = SQL[state.caseName][state.step + 1];
+  }
+
+  document.getElementById("sql-old").innerHTML = highlightSql(SQL.old[0]);
+  document.getElementById("sql-fixed").innerHTML = highlightSql(SQL.fixed[0]);
+
+  document.querySelectorAll("[data-case]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.caseName = btn.getAttribute("data-case");
+      render();
+    });
+  });
+  document.querySelectorAll("[data-step]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.step = Number(btn.getAttribute("data-step"));
+      render();
+    });
+  });
+  document.getElementById("prev").addEventListener("click", function () {
+    if (state.step > 0) { state.step -= 1; render(); }
+  });
+  document.getElementById("next").addEventListener("click", function () {
+    if (state.step < 4) { state.step += 1; render(); }
+  });
+  document.getElementById("copy").addEventListener("click", function () {
+    var text = document.getElementById("repro").textContent;
+    var status = document.getElementById("copy-status");
+    function ok() { status.textContent = "Copied the 3-command reproduction block."; }
+    function fail() { status.textContent = "Select the commands and copy them manually."; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(ok, fail);
+    } else {
+      fail();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -40,6 +40,7 @@
     <h1>An update succeeds. Search loses the article.</h1>
     <p>A migration removes an external-content FTS5 update trigger. The following write succeeds, but a search for the new word returns one result before migration and none afterward.</p>
   </header>
+  <p class="note"><a href="drizzle-replay.html">Interactive Drizzle table-rebuild replay: child rows 3 -&gt; 0, exit 1 vs fixed/unchanged exit 0</a></p>
   <ul class="reports" aria-label="Compare the recorded controls">
     <li><a href="broken.html">Inspect the broken migration</a> · <a class="json" href="broken.json">Report JSON</a><p>Search hits: 1 → 0. Exit 1: a declared behavior changed.</p></li>
     <li><a href="repaired.html">Inspect the repaired migration</a> · <a class="json" href="repaired.json">Report JSON</a><p>Search hits: 1 → 1. Exit 0: the declared workloads match.</p></li>
