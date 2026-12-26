@@ -15,7 +15,27 @@ In the worked table rebuild, **both parent IDs remain while three child rows dis
 *Only the declared workload is checked. The example replays retained generated SQL directly on an owned synthetic SQLite fixture, not a deployment or live application. [Original case, generator versions and reporter credit](examples/drizzle-table-rebuild/README.md). [Recorded search example](https://nazeeh111.github.io/SchemaRehearsal/) · [CI semantics](docs/continuous-integration.md).*
 
 
-**See it in three commands (Python 3.11+, Git, SQLite with FTS5; no install):**
+**See it in three commands (Python 3.11+, Git; no install):**
+
+```sh
+git clone https://github.com/nazeeh111/SchemaRehearsal.git
+cd SchemaRehearsal
+python3 examples/drizzle-table-rebuild/run.py child-loss-demo
+```
+
+The wrapper runs the retained generated migration, a corrected migration and an unchanged control on copies of a synthetic parent and child database. Expected lines:
+
+```text
+old       exit 1  child rows 3 -> 0
+fixed     exit 0  child rows 3 -> 3
+unchanged exit 0  child rows 3 -> 3
+All three runs passed integrity and foreign-key checks.
+Source database and case input bytes unchanged.
+```
+
+The old migration keeps both parent IDs while three child rows disappear. Open `child-loss-demo/old/report.html` to see the report. The declared workload is in [`examples/drizzle-table-rebuild/suite.json`](examples/drizzle-table-rebuild/suite.json). [Run the real comparison](docs/presentation/README.md#run-the-real-comparison).
+
+**FTS5 search example (Python 3.11+, Git, SQLite with FTS5; no install):**
 
 ```sh
 git clone https://github.com/nazeeh111/SchemaRehearsal.git
