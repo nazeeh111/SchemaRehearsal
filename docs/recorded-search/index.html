@@ -46,7 +46,7 @@
     <li><a href="repaired.html">Inspect the repaired migration</a> · <a class="json" href="repaired.json">Report JSON</a><p>Search hits: 1 → 1. Exit 0: the declared workloads match.</p></li>
     <li><a href="unchanged.html">Inspect the unchanged control</a> · <a class="json" href="unchanged.json">Report JSON</a><p>Search hits: 1 → 1. Exit 0: the declared workloads match.</p></li>
   </ul>
-  <p>General integrity and foreign-key checks passed in all three runs. SQLite also provides a <a href="https://www.sqlite.org/fts5.html#the_integrity_check_command">dedicated FTS5 index/content consistency check</a>. Keepstep runs that check when you pass <code>--allow-fts5 --check-fts5</code>. See the <a href="https://github.com/nazeeh111/SchemaRehearsal#diagnose-a-changed-result">README diagnosis section</a>.</p>
+  <p>General integrity and foreign-key checks passed in all three runs. SQLite also provides a <a href="https://www.sqlite.org/fts5.html#the_integrity_check_command">dedicated FTS5 index/content consistency check</a>. Keepstep runs that check when you pass <code>--allow-fts5 --check-fts5 search</code>. See the <a href="https://github.com/nazeeh111/SchemaRehearsal#diagnose-a-changed-result">README diagnosis section</a>.</p>
   <h2>Reproduce locally</h2>
   <p>Use Python 3.11+ with built-in FTS5 and Git. Clone the current default branch. The example creates synthetic data in a new directory and checks the broken, repaired and unchanged results. No package installation is needed.</p>
   <pre><code>git clone https://github.com/nazeeh111/SchemaRehearsal.git
