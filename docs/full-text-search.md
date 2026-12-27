@@ -30,7 +30,7 @@ Python 3.11+ with built-in SQLite FTS5. General integrity checks in these report
 are not the full FTS5 index/content consistency check described below.
 
 For the full example, use the CLI from the **same checkout**. This script
-uses `--check-fts5` and `--explain`, which arrived after 0.4.0. If you have
+uses `--check-fts5 search` and `--explain`, which arrived after 0.4.0. If you have
 the 0.4.0 wheel, use the [matching historical example](https://github.com/nazeeh111/SchemaRehearsal/blob/v0.4.0/examples/full_text_search.py)
 or run the current source directly.
 
