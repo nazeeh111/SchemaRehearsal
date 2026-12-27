@@ -2,11 +2,16 @@
 
 These static reports come from the original synthetic FTS5 quickstart at source
 revision `c303e9b4d00e5fa274ebd1a2f7eb811d2cb005d7`, using Python 3.14 and
-SQLite 3.50.4:
+SQLite 3.50.4.
+
+Reproduce the same search-hit results from a current clone of the default
+branch:
 
 ```sh
 python3 examples/quickstart.py --fts5 /tmp/new-search-demo
 ```
+
+A local SQLite version can change hashes and other report metadata.
 
 The quickstart verifies the broken, repaired and unchanged controls and checks
 that its generated source database bytes are preserved. `docs/search-example.html`

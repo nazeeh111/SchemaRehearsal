@@ -8,7 +8,7 @@ In the worked table rebuild, **both parent IDs remain while three child rows dis
 
 <picture><source media="(max-width: 600px)" srcset="docs/presentation/children-mobile.svg"><img src="docs/presentation/children.svg" alt="Actual synthetic child-parent links and the retained migration's cascade-delete mechanism, with CLI outcomes 1/0/0 despite passing SQLite general checks." width="100%"></picture>
 
-[Follow the exact case](docs/presentation/README.md) · [Download its complete replay](https://raw.githubusercontent.com/nazeeh111/SchemaRehearsal/e24fa0f573d9635887d5c0259fb1c32476449f29/docs/presentation/worked-example.zip) · [Open the changed report](docs/presentation/records/old/report.html) · [Run this case without installing](docs/presentation/README.md#run-the-real-comparison)
+[Follow the exact case](docs/presentation/README.md) · [Download its complete replay](https://raw.githubusercontent.com/nazeeh111/SchemaRehearsal/e24fa0f573d9635887d5c0259fb1c32476449f29/docs/presentation/worked-example.zip) · [Open the changed report](https://nazeeh111.github.io/SchemaRehearsal/drizzle-replay.html) · [Run this case without installing](docs/presentation/README.md#run-the-real-comparison)
 
 <img src="docs/presentation/old-report-desktop.png" alt="Recorded Keepstep report: child relationships change from 3 rows to 0 while the two control observations and SQLite checks pass." width="100%">
 
@@ -37,7 +37,9 @@ The old migration keeps both parent IDs while three child rows disappear. Open `
 
 Built by [Nazeeh Abdul-Hadi](https://nazeeh111.github.io/).
 
-**FTS5 search example (Python 3.11+, Git, SQLite with FTS5; no install):**
+## Try it without installing
+
+Use Python 3.11+, Git and a SQLite build with built-in FTS5. Cloning needs network access; the example then runs locally without installation or a database server.
 
 ```sh
 git clone https://github.com/nazeeh111/SchemaRehearsal.git
@@ -51,18 +53,9 @@ The wrapper runs a broken migration, a repaired one and an unchanged control on 
 broken    exit 1  search hits 1 -> 0
 repaired  exit 0  search hits 1 -> 1
 unchanged exit 0  search hits 1 -> 1
-```
-
-The broken migration loses the updated article's search hit. Open `search-demo/broken/report.html` to see the report.
-
-## Try it without installing
-
-Use Python 3.11+, Git and a SQLite build with built-in FTS5. Cloning needs network access; the example then runs locally without installation or a database server.
-
-```sh
-git clone https://github.com/nazeeh111/SchemaRehearsal.git
-cd SchemaRehearsal
-python3 examples/quickstart.py --fts5 search-demo
+All three runs passed integrity and foreign-key checks.
+These general checks do not establish FTS5 index/content consistency.
+Generated source database bytes unchanged.
 ```
 
 Open `search-demo/broken/report.html`. The wrapper verifies the expected broken, repaired and unchanged synthetic results:
@@ -73,7 +66,7 @@ Open `search-demo/broken/report.html`. The wrapper verifies the expected broken,
 | Repaired | 1 → 1 | 0: declared behavior matched |
 | Unchanged control | 1 → 1 | 0: declared behavior matched |
 
-The wrapper itself exits 0 when it reproduces those expected results, including the intentionally failing broken case. Choose a new output directory with an existing parent. This demonstrates the included workload, not your application; general integrity checks do not establish FTS5 index/content consistency.
+The wrapper itself exits 0 when it reproduces those expected results, including the intentionally failing broken case. Choose a new output directory with an existing parent. This demonstrates the included workload, not your application.
 
 ## Diagnose a changed result
 
@@ -160,6 +153,8 @@ installation. First create and activate a virtual environment:
 python3 -m venv .venv
 . .venv/bin/activate
 ```
+
+On Debian or Ubuntu, install the `python3-venv` package if creating the environment fails because ensurepip is missing.
 
 The [v0.4.0 release](https://github.com/nazeeh111/SchemaRehearsal/releases/tag/v0.4.0) wheel is a historical snapshot. From the directory containing that wheel, install it without network access:
 

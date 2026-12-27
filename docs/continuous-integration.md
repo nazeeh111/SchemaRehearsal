@@ -3,7 +3,7 @@
 Use Keepstep as a check before a deployment. Keep a small synthetic
 database, a migration SQL file and a behavior suite in your application repository.
 The suite should exercise your application's important writes and observations.
-Start with the [audit example](../README.md#try-it-without-installing), then replace
+Start with the [audit example](../README.md#try-a-migration-that-loses-an-audit-trail), then replace
 its synthetic scenarios with your own.
 
 Install a reviewed Keepstep wheel in your CI environment, or check out a

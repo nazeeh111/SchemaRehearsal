@@ -46,14 +46,13 @@
     <li><a href="repaired.html">Inspect the repaired migration</a> · <a class="json" href="repaired.json">Report JSON</a><p>Search hits: 1 → 1. Exit 0: the declared workloads match.</p></li>
     <li><a href="unchanged.html">Inspect the unchanged control</a> · <a class="json" href="unchanged.json">Report JSON</a><p>Search hits: 1 → 1. Exit 0: the declared workloads match.</p></li>
   </ul>
-  <p>General integrity and foreign-key checks passed in all three runs. SQLite also provides a <a href="https://www.sqlite.org/fts5.html#the_integrity_check_command">dedicated FTS5 index/content consistency check</a>; Keepstep does not automatically run it.</p>
+  <p>General integrity and foreign-key checks passed in all three runs. SQLite also provides a <a href="https://www.sqlite.org/fts5.html#the_integrity_check_command">dedicated FTS5 index/content consistency check</a>. Keepstep runs that check when you pass <code>--allow-fts5 --check-fts5</code>. See the <a href="https://github.com/nazeeh111/SchemaRehearsal#diagnose-a-changed-result">README diagnosis section</a>.</p>
   <h2>Reproduce locally</h2>
-  <p>Use Python 3.11+ with built-in FTS5 and Git. The example creates synthetic data in a new directory and checks the broken, repaired and unchanged results. No package installation is needed.</p>
+  <p>Use Python 3.11+ with built-in FTS5 and Git. Clone the current default branch. The example creates synthetic data in a new directory and checks the broken, repaired and unchanged results. No package installation is needed.</p>
   <pre><code>git clone https://github.com/nazeeh111/SchemaRehearsal.git
 cd SchemaRehearsal
-git checkout c303e9b4d00e5fa274ebd1a2f7eb811d2cb005d7
 python3 examples/quickstart.py --fts5 search-demo</code></pre>
-  <p>Open <code>search-demo/broken/report.html</code>. To examine your own migration, <a href="https://github.com/nazeeh111/SchemaRehearsal#describe-the-behavior-you-depend-on">write a workload suite</a> for the local CLI.</p>
+  <p>Open <code>search-demo/broken/report.html</code>. A current clone still prints the same search-hit results. Local SQLite versions can change hashes and other report metadata. To examine your own migration, <a href="https://github.com/nazeeh111/SchemaRehearsal#describe-the-behavior-you-depend-on">write a workload suite</a> for the local CLI.</p>
   <details>
     <summary>What these reports establish</summary>
     <p>These are static reports from the included synthetic articles, generated from <a href="https://github.com/nazeeh111/SchemaRehearsal/tree/c303e9b4d00e5fa274ebd1a2f7eb811d2cb005d7">source revision c303e9b4</a>. Each scenario uses fresh before/after copies. The JSON files retain input hashes and the recorded SQLite version.</p>
