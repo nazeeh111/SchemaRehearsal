@@ -11,8 +11,7 @@ branch:
 python3 examples/quickstart.py --fts5 /tmp/new-search-demo
 ```
 
-Stay on that checkout if you then run the README child-loss demo. A local
-SQLite version can change hashes and other report metadata.
+A local SQLite version can change hashes and other report metadata.
 
 The quickstart verifies the broken, repaired and unchanged controls and checks
 that its generated source database bytes are preserved. `docs/search-example.html`
